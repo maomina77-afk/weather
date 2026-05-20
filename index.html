@@ -1,0 +1,358 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>パッと天気予報 (気象庁API連携)</title>
+    <style>
+        :root {
+            --bg-color: #f4f6f9;
+            --card-bg: #ffffff;
+            --primary: #1a73e8;
+            --text-main: #202124;
+            --text-muted: #5f6368;
+            --border: #e0e0e0;
+            --accent: #e8f0fe;
+        }
+        
+        * { box-sizing: border-box; margin: 0; padding: 0; }
+        
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            background-color: var(--bg-color);
+            color: var(--text-main);
+            padding: 12px;
+            line-height: 1.6;
+        }
+
+        .header-panel {
+            background: var(--card-bg);
+            padding: 16px;
+            border-radius: 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        }
+
+        .header-panel h1 {
+            font-size: 1.25rem;
+            margin-bottom: 12px;
+            color: var(--primary);
+            text-align: center;
+        }
+
+        .select-box {
+            width: 100%;
+            padding: 12px;
+            border-radius: 10px;
+            border: 2px solid var(--border);
+            font-size: 1rem;
+            background-color: #fff;
+            color: var(--text-main);
+            outline: none;
+            transition: border-color 0.2s;
+        }
+
+        .select-box:focus {
+            border-color: var(--primary);
+        }
+
+        .card {
+            background: var(--card-bg);
+            border-radius: 16px;
+            padding: 16px;
+            margin-bottom: 12px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+        }
+
+        .card-title {
+            font-size: 1.05rem;
+            font-weight: bold;
+            color: var(--primary);
+            margin-bottom: 12px;
+            border-left: 4px solid var(--primary);
+            padding-left: 8px;
+        }
+
+        .overview-text {
+            font-size: 0.9rem;
+            white-space: pre-wrap;
+            color: #3c4043;
+            background: #f8f9fa;
+            padding: 12px;
+            border-radius: 10px;
+        }
+
+        .sub-region-box {
+            background: #f8f9fa;
+            padding: 12px;
+            border-radius: 10px;
+            margin-bottom: 8px;
+        }
+
+        .sub-region-title {
+            font-weight: bold;
+            font-size: 1rem;
+            color: #333;
+            margin-bottom: 8px;
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+
+        .forecast-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 6px 0;
+            border-bottom: 1px solid #eee;
+        }
+        .forecast-row:last-child { border-bottom: none; }
+
+        .time-label { font-size: 0.9rem; font-weight: 500; }
+        .weather-desc { font-size: 0.9rem; text-align: right; font-weight: bold; }
+        .sub-info { font-size: 0.8rem; color: var(--text-muted); margin-top: 2px; text-align: right; }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 6px;
+            font-size: 0.85rem;
+        }
+
+        th, td {
+            border: 1px solid var(--border);
+            padding: 8px 4px;
+            text-align: center;
+        }
+
+        th { background-color: var(--accent); color: var(--primary); font-weight: bold; }
+
+        .loading-spinner {
+            text-align: center;
+            padding: 40px;
+            font-weight: bold;
+            color: var(--text-muted);
+        }
+
+        .error-message {
+            color: #d93025;
+            background: #fce8e6;
+            padding: 12px;
+            border-radius: 10px;
+            text-align: center;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="header-panel">
+        <h1>☀️ お天気ボード ☁️</h1>
+        <select id="areaSelect" class="select-box">
+            <!-- 主要な府県予報区のコードテーブル -->
+            <option value="250000">滋賀県</option>
+            <option value="130000">東京都</option>
+            <option value="016000">北海道 (石狩・空知・後志)</option>
+            <option value="040000">宮城県</option>
+            <option value="110000">埼玉県</option>
+            <option value="120000">千葉県</option>
+            <option value="140000">神奈川県</option>
+            <option value="210000">岐阜県</option>
+            <option value="220000">静岡県</option>
+            <option value="230000">愛知県</option>
+            <option value="260000">京都府</option>
+            <option value="270000">大阪府</option>
+            <option value="280000">兵庫県</option>
+            <option value="290000">奈良県</option>
+            <option value="340000">広島県</option>
+            <option value="400000">福岡県</option>
+            <option value="471000">沖縄県 (本島地方)</option>
+        </select>
+    </div>
+
+    <div id="mainContent">
+        <div class="loading-spinner">データを読み込み中...</div>
+    </div>
+
+    <script>
+        const areaSelect = document.getElementById('areaSelect');
+        const mainContent = document.getElementById('mainContent');
+
+        // 天気コードから簡易絵文字へマッピング
+        function getWeatherEmoji(code) {
+            if (!code) return '❓';
+            const c = code.charAt(0);
+            if (c === '1') return '☀️'; // 晴れ系
+            if (c === '2') return '☁️'; // 曇り系
+            if (c === '3') return '🌧️'; // 雨系
+            if (c === '4') return '❄️'; // 雪系
+            return '✨';
+        }
+
+        // 日付フォーマットヘルパー
+        function formatDate(isoString) {
+            const date = new Date(isoString);
+            return date.toLocaleDateString('ja-JP', { month: 'short', day: 'numeric', weekday: 'short' });
+        }
+
+        // メインデータ取得処理
+        async function loadWeather(areaCode) {
+            mainContent.innerHTML = '<div class="loading-spinner">最新の気象情報を取得中...</div>';
+            
+            try {
+                // 1. 天気予報データと 2. 天気概況テキストデータを並列で取得
+                const [forecastRes, overviewRes] = await Promise.all([
+                    fetch(`https://www.jma.go.jp/bosai/forecast/data/forecast/${areaCode}.json`),
+                    fetch(`https://www.jma.go.jp/bosai/forecast/data/overview_forecast/${areaCode}.json`)
+                ]);
+
+                if (!forecastRes.ok || !overviewRes.ok) throw new Error('APIのデータ取得に失敗しました');
+
+                const forecastData = await forecastRes.json();
+                const overviewData = await overviewRes.json();
+
+                renderApp(forecastData, overviewData);
+            } catch (error) {
+                mainContent.innerHTML = `<div class="error-message">エラーが発生しました<br><span style="font-size:0.8rem; font-weight:normal;">${error.message}</span></div>`;
+            }
+        }
+
+        // 画面レンダリング
+        function renderApp(forecast, overview) {
+            let html = '';
+
+            // --- 1. 天気概況カード ---
+            html += `
+                <div class="card">
+                    <div class="card-title">天気概況 (${overview.publishingOffice})</div>
+                    <div class="overview-text">${overview.text}</div>
+                </div>
+            `;
+
+            // 短期予報データソースの展開
+            const shortTerm = forecast[0];
+            const timeDefines = shortTerm.timeSeries[0].timeDefines; // 予報日時配列
+            const areaWeathers = shortTerm.timeSeries[0].areas;     // 地域ごとの天気本文
+
+            // --- 2. 短期天気予報カード ---
+            html += `<div class="card"><div class="card-title">短期天気予報</div>`;
+            areaWeathers.forEach(areaData => {
+                html += `
+                    <div class="sub-region-box">
+                        <div class="sub-region-title">📍 ${areaData.area.name}</div>
+                `;
+                timeDefines.forEach((time, index) => {
+                    const weatherText = areaData.weathers[index] || 'データなし';
+                    const code = areaData.weatherCodes ? areaData.weatherCodes[index] : null;
+                    const wind = areaData.winds ? areaData.winds[index] : null;
+                    const wave = areaData.waves ? areaData.waves[index] : null;
+
+                    html += `
+                        <div class="forecast-row">
+                            <div class="time-label">${formatDate(time)}</div>
+                            <div style="flex:1;">
+                                <div class="weather-desc">${getWeatherEmoji(code)} ${weatherText}</div>
+                                <div class="sub-info">💨 ${wind} ${wave && wave !== '０メートル' ? '🌊 ' + wave : ''}</div>
+                            </div>
+                        </div>
+                    `;
+                });
+                html += `</div>`;
+            });
+            html += `</div>`;
+
+            // --- 3. 降水確率（タイムライン）カード ---
+            if (shortTerm.timeSeries[1]) {
+                const popSeries = shortTerm.timeSeries[1];
+                html += `<div class="card"><div class="card-title">降水確率 (%)</div>`;
+                
+                popSeries.areas.forEach(areaData => {
+                    html += `
+                        <div class="sub-region-box" style="background:transparent; padding:0; margin-bottom:12px;">
+                            <div class="sub-region-title">📍 ${areaData.area.name}</div>
+                            <table>
+                                <tr>
+                    `;
+                    popSeries.timeDefines.forEach(time => {
+                        const t = new Date(time);
+                        html += `<th>${t.getHours()}時</th>`;
+                    });
+                    html += `</tr><tr>`;
+                    areaData.pops.forEach(pop => {
+                        html += `<td>${pop}%</td>`;
+                    });
+                    html += `</tr></table></div>`;
+                });
+                html += `</div>`;
+            }
+
+            // --- 4. 週間天気予報カード ---
+            if (forecast[1]) {
+                const weekly = forecast[1];
+                const weeklyDays = weekly.timeSeries[0].timeDefines;
+                const weeklyAreas = weekly.timeSeries[0].areas;
+                const tempAreas = weekly.timeSeries[1] ? weekly.timeSeries[1].areas : [];
+
+                html += `<div class="card"><div class="card-title">週間天気予報</div>`;
+                
+                weeklyAreas.forEach((areaData, areaIndex) => {
+                    html += `
+                        <div class="sub-region-box">
+                            <div class="sub-region-title">📍 ${areaData.area.name}</div>
+                            <table>
+                                <tr>
+                                    <th>日程</th>
+                                    <th>天気</th>
+                                    <th>降水</th>
+                                    <th>気温 (最低/最高)</th>
+                                </tr>
+                    `;
+                    
+                    weeklyDays.forEach((day, index) => {
+                        const code = areaData.weatherCodes[index];
+                        const pop = areaData.pops[index] ? areaData.pops[index] + '%' : '-';
+                        
+                        // 気温データの紐付け (地域名一致などで簡易探索)
+                        let tempStr = '-';
+                        if (tempAreas[areaIndex]) {
+                            const minT = tempAreas[areaIndex].tempsMin[index] || '-';
+                            const maxT = tempAreas[areaIndex].tempsMax[index] || '-';
+                            if (minT !== '-' || maxT !== '-') {
+                                tempStr = `<span style="color:#1a73e8;">${minT}℃</span> / <span style="color:#d93025;">${maxT}℃</span>`;
+                            }
+                        }
+
+                        html += `
+                            <tr>
+                                <td style="font-weight:500;">${formatDate(day)}</td>
+                                <td style="font-size:1.1rem;">${getWeatherEmoji(code)}</td>
+                                <td>${pop}</td>
+                                <td>${tempStr}</td>
+                            </tr>
+                        `;
+                    });
+                    
+                    html += `</table></div>`;
+                });
+                html += `</div>`;
+            }
+
+            mainContent.innerHTML = html;
+        }
+
+        // セレクトボックス操作時のイベント
+        areaSelect.addEventListener('change', (e) => {
+            const selected = e.target.value;
+            localStorage.setItem('saved_jma_area', selected); // 前回の選択内容を記憶
+            loadWeather(selected);
+        });
+
+        // 初期起動処理
+        window.addEventListener('DOMContentLoaded', () => {
+            const cachedArea = localStorage.getItem('saved_jma_area') || '250000'; // デフォルトは滋賀県(250000)
+            areaSelect.value = cachedArea;
+            loadWeather(cachedArea);
+        });
+    </script>
+</body>
+</html>
